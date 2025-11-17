@@ -89,6 +89,15 @@ from torch import nn
 from torch.library import Library
 from torch.profiler import ProfilerActivity, profile, record_function
 from torch.utils._contextlib import _DecoratorContextManager
+import nvtx
+import os
+from contextlib import contextmanager
+if os.getenv("DISABLE_NVTX") == "1":
+    @contextmanager
+    def _noop_annotate(*args, **kwargs):
+        yield
+    nvtx.annotate = _noop_annotate
+from urllib.parse import urlparse
 from typing_extensions import Literal
 
 from sglang.srt.environ import envs
@@ -892,6 +901,7 @@ async def _get_async_http_client():
 
 async def load_image_async(
     image_file: Union[Image.Image, str, ImageData, bytes],
+    rid: Optional[str] = None,
 ):
     """Async version of load_image using pooled HTTP client for URLs.
 
@@ -919,9 +929,11 @@ async def load_image_async(
             except NameError:
                 _PREFETCH_BYTES = {}  # type: ignore
             cached_bytes = _PREFETCH_BYTES.pop(image_file, None)  # type: ignore
+            rid8 = str(rid)[:8] if rid else "unknown"
             if cached_bytes is not None:
-                img = Image.open(BytesIO(cached_bytes))
-                img.load()
+                with nvtx.annotate(f"qwendebug.image.cache_hit rid={rid8}"):
+                    img = Image.open(BytesIO(cached_bytes))
+                    img.load()
                 return img, (img.width, img.height)
             client = await _get_async_http_client()
             timeout = int(os.getenv("REQUEST_TIMEOUT", "3"))
@@ -931,12 +943,17 @@ async def load_image_async(
                 return await loop.run_in_executor(
                     None, lambda: load_image(image_file)
                 )
-            resp = await client.get(image_file, timeout=timeout)
+            host = urlparse(image_file).netloc
+            with nvtx.annotate(f"qwendebug.image.http_get rid={rid8} host={host}"):
+                resp = await client.get(image_file, timeout=timeout)
             resp.raise_for_status()
             content = resp.content
-            img = Image.open(BytesIO(content))
-            # Force load to close the underlying stream reference
-            img.load()
+            with nvtx.annotate(f"qwendebug.image.http_ok rid={rid8} bytes={len(content)}"):
+                pass
+            with nvtx.annotate(f"qwendebug.image.decode rid={rid8}"):
+                img = Image.open(BytesIO(content))
+                # Force load to close the underlying stream reference
+                img.load()
             return img, (img.width, img.height)
 
         # data: URI
@@ -1004,13 +1021,16 @@ def get_image_bytes(image_file: Union[str, bytes]):
 
 
 # Early image prefetch support
-async def _fetch_and_store_image_bytes(url: str) -> None:
+async def _fetch_and_store_image_bytes(url: str, rid: Optional[str] = None) -> None:
     try:
         client = await _get_async_http_client()
         if client is None:
             return
         timeout = int(os.getenv("REQUEST_TIMEOUT", "3"))
-        resp = await client.get(url, timeout=timeout)
+        rid8 = str(rid)[:8] if rid else "unknown"
+        host = urlparse(url).netloc
+        with nvtx.annotate(f"qwendebug.prefetch.http_get rid={rid8} host={host}"):
+            resp = await client.get(url, timeout=timeout)
         resp.raise_for_status()
         content = resp.content
         # Initialize caches on first use
@@ -1023,7 +1043,8 @@ async def _fetch_and_store_image_bytes(url: str) -> None:
             _PREFETCH_INFLIGHT
         except NameError:
             _PREFETCH_INFLIGHT = set()
-        _PREFETCH_BYTES[url] = content
+        with nvtx.annotate(f"qwendebug.prefetch.store rid={rid8} bytes={len(content)}"):
+            _PREFETCH_BYTES[url] = content
         _PREFETCH_INFLIGHT.discard(url)
         # Bound cache size (FIFO-like)
         max_entries = int(os.getenv("SGLANG_IMAGE_PREFETCH_CACHE_SIZE", "512"))
@@ -1040,7 +1061,7 @@ async def _fetch_and_store_image_bytes(url: str) -> None:
             pass
 
 
-def schedule_image_prefetch(urls: list[str]) -> None:
+def schedule_image_prefetch(urls: list[str], rid: Optional[str] = None) -> None:
     """Fire-and-forget prefetch of image URLs on the current event loop.
 
     Stores raw bytes in a small per-process cache so downstream async loaders can pick them up.
@@ -1068,7 +1089,7 @@ def schedule_image_prefetch(urls: list[str]) -> None:
         if url in _PREFETCH_BYTES or url in _PREFETCH_INFLIGHT:
             continue
         _PREFETCH_INFLIGHT.add(url)
-        loop.create_task(_fetch_and_store_image_bytes(url))
+        loop.create_task(_fetch_and_store_image_bytes(url, rid=rid))
 
 
 def load_video(video_file: Union[str, bytes], use_gpu: bool = True):

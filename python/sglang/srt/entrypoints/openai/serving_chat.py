@@ -32,6 +32,14 @@ from sglang.srt.entrypoints.openai.protocol import (
     TopLogprob,
 )
 from sglang.srt.entrypoints.openai.serving_base import OpenAIServingBase
+import nvtx
+import os
+from contextlib import contextmanager
+if os.getenv("DISABLE_NVTX") == "1":
+    @contextmanager
+    def _noop_annotate(*args, **kwargs):
+        yield
+    nvtx.annotate = _noop_annotate
 from sglang.srt.utils import get_bool_env_var
 from sglang.srt.utils.common import schedule_image_prefetch
 from sglang.srt.entrypoints.openai.usage_processor import UsageProcessor
@@ -261,7 +269,10 @@ class OpenAIServingChat(OpenAIServingBase):
         is_multimodal: bool,
     ) -> MessageProcessingResult:
         """Apply Jinja chat template"""
-        prompt = ""
+        rid_val = getattr(request, "rid", None) or getattr(request, "request_id", None) or "unknown"
+        rid8 = str(rid_val)[:8]
+        with nvtx.annotate(f"qwendebug.openai.apply_template rid={rid8}"):
+            prompt = ""
         prompt_ids = []
         openai_compatible_messages = []
         image_data = []
@@ -361,12 +372,17 @@ class OpenAIServingChat(OpenAIServingBase):
         audio_data = audio_data if audio_data else None
         video_data = video_data if video_data else None
         modalities = modalities if modalities else []
-        # Opportunistically prefetch image URLs early at HTTP ingress
+        # Opportunistically prefetch image URLs early at HTTP ingress (MM-only)
         if get_bool_env_var("SGLANG_ENABLE_EARLY_IMAGE_PREFETCH") and image_data:
             try:
-                urls = self._extract_http_urls(image_data)
+                # MM detection annotation
+                num_imgs = sum(len(x) if isinstance(x, list) else 1 for x in image_data) if isinstance(image_data, list) else 1
+                with nvtx.annotate(f"qwendebug.http.mm_detect rid={rid8} imgs={num_imgs}"):
+                    urls = self._extract_http_urls(image_data)
                 if urls:
-                    schedule_image_prefetch(urls)
+                    with nvtx.annotate(f"qwendebug.prefetch.schedule rid={rid8} urls={len(urls)}"):
+                        # Pass rid for downstream background tasks
+                        schedule_image_prefetch(urls, rid=str(rid_val))
             except Exception:
                 # Best-effort only
                 pass
@@ -433,12 +449,17 @@ class OpenAIServingChat(OpenAIServingBase):
         if not is_multimodal:
             prompt_ids = self.tokenizer_manager.tokenizer.encode(prompt)
 
-        # Opportunistically prefetch image URLs early at HTTP ingress
+        # Opportunistically prefetch image URLs early at HTTP ingress (MM-only)
         if get_bool_env_var("SGLANG_ENABLE_EARLY_IMAGE_PREFETCH") and image_data:
             try:
-                urls = self._extract_http_urls(image_data)
+                rid_val = getattr(request, "rid", None) or getattr(request, "request_id", None) or "unknown"
+                rid8 = str(rid_val)[:8]
+                num_imgs = sum(len(x) if isinstance(x, list) else 1 for x in image_data) if isinstance(image_data, list) else 1
+                with nvtx.annotate(f"qwendebug.http.mm_detect rid={rid8} imgs={num_imgs}"):
+                    urls = self._extract_http_urls(image_data)
                 if urls:
-                    schedule_image_prefetch(urls)
+                    with nvtx.annotate(f"qwendebug.prefetch.schedule rid={rid8} urls={len(urls)}"):
+                        schedule_image_prefetch(urls, rid=str(rid_val))
             except Exception:
                 pass
 

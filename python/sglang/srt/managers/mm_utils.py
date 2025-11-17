@@ -23,6 +23,14 @@ from sglang.srt.model_executor.forward_batch_info import ForwardBatch
 from sglang.srt.server_args import get_global_server_args
 from sglang.srt.utils import flatten_nested_list, is_npu, print_warning_once
 from sglang.utils import logger
+import nvtx
+import os
+from contextlib import contextmanager
+if os.getenv("DISABLE_NVTX") == "1":
+    @contextmanager
+    def _noop_annotate(*args, **kwargs):
+        yield
+    nvtx.annotate = _noop_annotate
 
 _is_npu = is_npu()
 
@@ -682,17 +690,18 @@ def general_mm_embed_routine(
             for i, seq_len in enumerate(forward_batch.extend_seq_lens_cpu)
             if forward_batch.mm_inputs[i] is not None
         ]
-        inputs_embeds, other_info = embed_mm_inputs(
-            mm_inputs_list=mm_inputs_list,
-            extend_prefix_lens=extend_prefix_lens,
-            extend_seq_lens=extend_seq_lens,
-            input_ids=input_ids,
-            multimodal_model=multimodal_model,
-            input_embedding=embed_tokens,
-            data_embedding_func_mapping=data_embedding_funcs,
-            placeholder_tokens=placeholder_tokens,
-            use_deepstack=use_deepstack,
-        )
+        with nvtx.annotate("qwendebug.gpu.mm.embed rid=[batch]"):
+            inputs_embeds, other_info = embed_mm_inputs(
+                mm_inputs_list=mm_inputs_list,
+                extend_prefix_lens=extend_prefix_lens,
+                extend_seq_lens=extend_seq_lens,
+                input_ids=input_ids,
+                multimodal_model=multimodal_model,
+                input_embedding=embed_tokens,
+                data_embedding_func_mapping=data_embedding_funcs,
+                placeholder_tokens=placeholder_tokens,
+                use_deepstack=use_deepstack,
+            )
         # add for qwen3_vl deepstack
         if use_deepstack:
             kwargs["input_deepstack_embeds"] = other_info["input_deepstack_embeds"]
@@ -702,12 +711,13 @@ def general_mm_embed_routine(
     else:
         inputs_embeds = embed_tokens(input_ids)
 
-    hidden_states = language_model(
-        input_ids=None,
-        forward_batch=forward_batch,
-        input_embeds=inputs_embeds,
-        **kwargs,
-    )
+    with nvtx.annotate("qwendebug.gpu.text.forward rid=[batch]"):
+        hidden_states = language_model(
+            input_ids=None,
+            forward_batch=forward_batch,
+            input_embeds=inputs_embeds,
+            **kwargs,
+        )
     return hidden_states
 
 

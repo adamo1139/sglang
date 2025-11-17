@@ -31,6 +31,14 @@ import setproctitle
 import torch
 import torch.distributed
 import zmq
+import nvtx
+import os
+from contextlib import contextmanager
+if os.getenv("DISABLE_NVTX") == "1":
+    @contextmanager
+    def _noop_annotate(*args, **kwargs):
+        yield
+    nvtx.annotate = _noop_annotate
 from torch.cuda import Stream as CudaStream
 from torch.cuda import StreamContext as CudaStreamContext
 from torch.distributed import barrier
@@ -1434,6 +1442,13 @@ class Scheduler(
             self._prefetch_kvcache(req)
             self.waiting_queue.append(req)
             req.time_stats.wait_queue_entry_time = time.perf_counter()
+            # Annotate enqueue only for multimodal requests
+            try:
+                if req.multimodal_inputs is not None:
+                    rid8 = str(req.rid)[:8]
+                    nvtx.annotate(f"qwendebug.queue.enqueue rid={rid8}")
+            except Exception:
+                pass
             trace_slice_end(RequestStage.REQUEST_PROCESS, req.rid, auto_next_anon=True)
         elif self.disaggregation_mode == DisaggregationMode.PREFILL:
             self._prefetch_kvcache(req)
@@ -1862,6 +1877,11 @@ class Scheduler(
             for req in can_run_list:
                 req.add_latency(RequestStage.PREFILL_WAITING)
 
+        # Mark selection size once per scheduling iteration
+        try:
+            nvtx.annotate(f"qwendebug.sched.select rid_count={len(can_run_list)}")
+        except Exception:
+            pass
         self.waiting_queue = [
             x for x in self.waiting_queue if x not in set(can_run_list)
         ]

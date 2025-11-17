@@ -24,6 +24,7 @@ from sglang.srt.multimodal.processors.base_processor import (
 from sglang.srt.multimodal.processors.base_processor import MultimodalSpecialTokens
 from sglang.utils import logger
 from sglang.srt.utils import load_image
+import nvtx
 
 IMAGE_FACTOR = 28
 MIN_PIXELS = 4 * 28 * 28
@@ -313,6 +314,7 @@ class QwenVLImageProcessor(SGLangBaseProcessor):
     ):
         entry_time = time.perf_counter()
         rid = getattr(request_obj, "rid", "anonymous_rid")
+        rid8 = str(rid)[:8]
 
         # Qwen image_url fast path (images-only, placeholders match, feature-flagged)
         fastpath_enabled = os.getenv("SGLANG_QWEN_URL_FASTPATH", "1") not in {"0", "false", "False"}
@@ -331,24 +333,27 @@ class QwenVLImageProcessor(SGLangBaseProcessor):
 
                 # Ensure counts match; if mismatch, fall back to generic path
                 if placeholder_count == len(image_data):
+                    with nvtx.annotate(f"qwendebug.qwen.fastpath.enter rid={rid8} imgs={len(image_data)}"):
                     loop = asyncio.get_running_loop()
                     # Fused load+resize on ProcessPool
                     lr_start = time.perf_counter()
-                    load_resize_tasks = [
-                        loop.run_in_executor(self.cpu_executor, _qwen_load_and_resize, data)
-                        for data in image_data
-                    ]
-                    loaded_resized_images = await asyncio.gather(*load_resize_tasks)
+                    with nvtx.annotate(f"qwendebug.qwen.image_load_resize rid={rid8} imgs={len(image_data)}"):
+                        load_resize_tasks = [
+                            loop.run_in_executor(self.cpu_executor, _qwen_load_and_resize, data)
+                            for data in image_data
+                        ]
+                        loaded_resized_images = await asyncio.gather(*load_resize_tasks)
                     lr_end = time.perf_counter()
 
                     # Direct HF processor call to get items and input_ids
                     hf_start = time.perf_counter()
-                    mm_items, input_ids, ret = await loop.run_in_executor(
-                        self.io_executor,
-                        lambda: self._process_and_collect_mm_items(
-                            input_text=input_text, images=loaded_resized_images
-                        ),
-                    )
+                    with nvtx.annotate(f"qwendebug.qwen.mm_collect rid={rid8}"):
+                        mm_items, input_ids, ret = await loop.run_in_executor(
+                            self.io_executor,
+                            lambda: self._process_and_collect_mm_items(
+                                input_text=input_text, images=loaded_resized_images
+                            ),
+                        )
                     hf_end = time.perf_counter()
 
                     # Compute offsets via start/end pair tokens for robustness
@@ -423,6 +428,8 @@ class QwenVLImageProcessor(SGLangBaseProcessor):
         except Exception as e:
             # Fall through to the generic path on any error
             logger.debug(f"[QwenVLProcessor FastPath] rid={rid} fallback due to error: {e}")
+            with nvtx.annotate(f"qwendebug.fallback.qwen.url_generic rid={rid8}"):
+                pass
         # Offload the synchronous load_mm_data to a thread executor to avoid blocking the event loop
         base_output = await self.load_mm_data_async(
             prompt=input_text,
@@ -430,6 +437,7 @@ class QwenVLImageProcessor(SGLangBaseProcessor):
             video_data=getattr(request_obj, "video_data", None),
             audio_data=getattr(request_obj, "audio_data", None),
             multimodal_tokens=self.mm_tokens,
+            rid=rid,
         )
         load_time = time.perf_counter()
 
@@ -456,20 +464,22 @@ class QwenVLImageProcessor(SGLangBaseProcessor):
         # NOTE: for qwen3-vl, video_meta need to be passed in, since do_sample_frames is already done in preprocess_video
         loop = asyncio.get_running_loop()
         if self.hf_config.model_type in ("qwen3_vl", "qwen3_vl_moe"):
-            mm_items, input_ids, ret = await loop.run_in_executor(
-                self.io_executor,
-                lambda: self.process_and_combine_mm_data(
-                    base_output,
-                    self.mm_tokens,
-                    video_metadata=video_metadata,
-                    do_sample_frames=False,
-                ),
-            )
+            with nvtx.annotate(f"qwendebug.qwen.mm_collect rid={rid8}"):
+                mm_items, input_ids, ret = await loop.run_in_executor(
+                    self.io_executor,
+                    lambda: self.process_and_combine_mm_data(
+                        base_output,
+                        self.mm_tokens,
+                        video_metadata=video_metadata,
+                        do_sample_frames=False,
+                    ),
+                )
         else:
-            mm_items, input_ids, ret = await loop.run_in_executor(
-                self.io_executor,
-                lambda: self.process_and_combine_mm_data(base_output, self.mm_tokens),
-            )
+            with nvtx.annotate(f"qwendebug.qwen.mm_collect rid={rid8}"):
+                mm_items, input_ids, ret = await loop.run_in_executor(
+                    self.io_executor,
+                    lambda: self.process_and_combine_mm_data(base_output, self.mm_tokens),
+                )
 
         audio_feature_lengths = None
 
@@ -488,7 +498,8 @@ class QwenVLImageProcessor(SGLangBaseProcessor):
 
         input_ids = input_ids.flatten()
 
-        mrope_positions, mrope_position_delta = MRotaryEmbedding.get_rope_index(
+        with nvtx.annotate(f"qwendebug.qwen.mrope_positions rid={rid8}"):
+            mrope_positions, mrope_position_delta = MRotaryEmbedding.get_rope_index(
             spatial_merge_size=self.hf_config.vision_config.spatial_merge_size,
             image_token_id=self.mm_tokens.image_token_id,
             video_token_id=self.mm_tokens.video_token_id,

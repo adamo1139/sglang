@@ -38,6 +38,14 @@ import uvloop
 import zmq
 import zmq.asyncio
 from fastapi import BackgroundTasks
+import nvtx
+import os
+from contextlib import contextmanager
+if os.getenv("DISABLE_NVTX") == "1":
+    @contextmanager
+    def _noop_annotate(*args, **kwargs):
+        yield
+    nvtx.annotate = _noop_annotate
 
 from sglang.srt.configs.model_config import ModelConfig
 from sglang.srt.disaggregation.utils import DisaggregationMode
@@ -626,17 +634,19 @@ class TokenizerManager(TokenizerCommunicatorMixin):
             )
 
         if self.mm_processor and obj.contains_mm_input():
+            rid8 = str(obj.rid)[:8] if getattr(obj, "rid", None) else "unknown"
             if obj.image_data is not None and not isinstance(obj.image_data, list):
                 obj.image_data = [obj.image_data]
             if obj.audio_data is not None and not isinstance(obj.audio_data, list):
                 obj.audio_data = [obj.audio_data]
-            mm_inputs: Dict = await self.mm_data_processor.process(
-                image_data=obj.image_data,
-                audio_data=obj.audio_data,
-                input_text_or_ids=(input_text or input_ids),
-                request_obj=obj,
-                max_req_input_len=self.max_req_input_len,
-            )
+            with nvtx.annotate(f"qwendebug.tok.mm.process rid={rid8}"):
+                mm_inputs: Dict = await self.mm_data_processor.process(
+                    image_data=obj.image_data,
+                    audio_data=obj.audio_data,
+                    input_text_or_ids=(input_text or input_ids),
+                    request_obj=obj,
+                    max_req_input_len=self.max_req_input_len,
+                )
             if mm_inputs and "input_ids" in mm_inputs:
                 input_ids = mm_inputs["input_ids"]
         else:
@@ -922,8 +932,10 @@ class TokenizerManager(TokenizerCommunicatorMixin):
         created_time: Optional[float] = None,
     ):
         trace_slice_start(RequestStage.TOKENIZER_DISPATCH, obj.rid)
-        tokenized_obj.trace_context = trace_get_proc_propagate_context(obj.rid)
-        self.send_to_scheduler.send_pyobj(tokenized_obj)
+        rid8 = str(obj.rid)[:8] if getattr(obj, "rid", None) else "unknown"
+        with nvtx.annotate(f"qwendebug.tok.dispatch rid={rid8}"):
+            tokenized_obj.trace_context = trace_get_proc_propagate_context(obj.rid)
+            self.send_to_scheduler.send_pyobj(tokenized_obj)
         state = ReqState([], False, asyncio.Event(), obj, created_time=created_time)
         state.request_scheduled_ts = time.time()
         self.rid_to_state[obj.rid] = state
@@ -1032,6 +1044,11 @@ class TokenizerManager(TokenizerCommunicatorMixin):
                         else:
                             yield out
                             break
+                # Last token marker for streaming
+                if obj.stream and not getattr(state, "_qwendebug_last_marked", False):
+                    rid8 = str(obj.rid)[:8] if getattr(obj, "rid", None) else "unknown"
+                    nvtx.annotate(f"qwendebug.decode.last_token rid={rid8}")
+                    state._qwendebug_last_marked = True
                 yield out
                 break
 
@@ -1042,6 +1059,11 @@ class TokenizerManager(TokenizerCommunicatorMixin):
                 if not state.response_sent_ts:
                     state.response_sent_ts = time.time()
                     out["meta_info"]["response_sent_ts"] = state.response_sent_ts
+                # First token marker (once)
+                if not getattr(state, "_qwendebug_first_marked", False):
+                    rid8 = str(obj.rid)[:8] if getattr(obj, "rid", None) else "unknown"
+                    nvtx.annotate(f"qwendebug.decode.first_token rid={rid8}")
+                    state._qwendebug_first_marked = True
                 yield out
             else:
                 if (

@@ -562,6 +562,7 @@ class BaseMultimodalProcessor(ABC):
         image_scaling_factor: float = 1.0,
         max_image_frames: int = 30,
         audio_sample_rate: Optional[int] = None,
+        rid: Optional[str] = None,
     ) -> Tuple[List, List]:
         """Schedule async loading tasks for multimodal tokens using the IO executor."""
         futures = []
@@ -598,8 +599,8 @@ class BaseMultimodalProcessor(ABC):
 
                 # Prefer true-async image fetches for URL inputs
                 if modality == Modality.IMAGE and not isinstance(data, dict):
-                    async def _load_img(d=data, discard=discard_alpha_channel):
-                        img, _ = await load_image_async(d)
+                    async def _load_img(d=data, discard=discard_alpha_channel, _rid=rid):
+                        img, _ = await load_image_async(d, rid=_rid)
                         if discard and hasattr(img, "mode") and img.mode != "RGB":
                             img = img.convert("RGB")
                         return img
@@ -641,6 +642,7 @@ class BaseMultimodalProcessor(ABC):
         return_text: Optional[bool] = True,
         discard_alpha_channel: bool = True,
         audio_sample_rate: Optional[int] = None,
+        rid: Optional[str] = None,
     ) -> BaseMultiModalProcessorOutput:
         """Async variant of load_mm_data using thread executor for I/O bound loads."""
         multimodal_tokens_pattern = multimodal_tokens.get_combined_regex()
@@ -668,6 +670,7 @@ class BaseMultimodalProcessor(ABC):
             data_iterators=data_iterators,
             discard_alpha_channel=discard_alpha_channel,
             audio_sample_rate=audio_sample_rate,
+            rid=rid,
         )
 
         task_info_iter = iter(task_info)
