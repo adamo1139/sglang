@@ -334,6 +334,7 @@ class QwenVLImageProcessor(SGLangBaseProcessor):
                 # Ensure counts match; if mismatch, fall back to generic path
                 if placeholder_count == len(image_data):
                     with nvtx.annotate(f"qwendebug.qwen.fastpath.enter rid={rid8} imgs={len(image_data)}"):
+                        pass
                     loop = asyncio.get_running_loop()
                     # Fused load+resize on ProcessPool
                     lr_start = time.perf_counter()

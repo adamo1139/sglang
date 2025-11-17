@@ -1446,7 +1446,8 @@ class Scheduler(
             try:
                 if req.multimodal_inputs is not None:
                     rid8 = str(req.rid)[:8]
-                    nvtx.annotate(f"qwendebug.queue.enqueue rid={rid8}")
+                    with nvtx.annotate(f"qwendebug.queue.enqueue rid={rid8}"):
+                        pass
             except Exception:
                 pass
             trace_slice_end(RequestStage.REQUEST_PROCESS, req.rid, auto_next_anon=True)
@@ -1879,7 +1880,8 @@ class Scheduler(
 
         # Mark selection size once per scheduling iteration
         try:
-            nvtx.annotate(f"qwendebug.sched.select rid_count={len(can_run_list)}")
+            with nvtx.annotate(f"qwendebug.sched.select rid_count={len(can_run_list)}"):
+                pass
         except Exception:
             pass
         self.waiting_queue = [

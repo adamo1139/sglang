@@ -103,29 +103,29 @@ class OpenAIServingBase(ABC):
         rid8 = str(rid)[:8]
         try:
             with nvtx.annotate(f"qwendebug.openai.handle rid={rid8}"):
-            # Validate request
-            validation_start = time.perf_counter()
-            error_msg = self._validate_request(request)
-            validation_time = time.perf_counter() - validation_start
-            if error_msg:
-                return self.create_error_response(error_msg)
+                # Validate request
+                validation_start = time.perf_counter()
+                error_msg = self._validate_request(request)
+                validation_time = time.perf_counter() - validation_start
+                if error_msg:
+                    return self.create_error_response(error_msg)
 
-            # Convert to internal format
-            adapted_request, processed_request = self._convert_to_internal_request(
-                request, raw_request
-            )
-            if hasattr(adapted_request, "validation_time"):
-                adapted_request.validation_time = validation_time
+                # Convert to internal format
+                adapted_request, processed_request = self._convert_to_internal_request(
+                    request, raw_request
+                )
+                if hasattr(adapted_request, "validation_time"):
+                    adapted_request.validation_time = validation_time
 
-            # Note(Xinyuan): raw_request below is only used for detecting the connection of the client
-            if hasattr(request, "stream") and request.stream:
-                return await self._handle_streaming_request(
-                    adapted_request, processed_request, raw_request
-                )
-            else:
-                return await self._handle_non_streaming_request(
-                    adapted_request, processed_request, raw_request
-                )
+                # Note(Xinyuan): raw_request below is only used for detecting the connection of the client
+                if hasattr(request, "stream") and request.stream:
+                    return await self._handle_streaming_request(
+                        adapted_request, processed_request, raw_request
+                    )
+                else:
+                    return await self._handle_non_streaming_request(
+                        adapted_request, processed_request, raw_request
+                    )
         except HTTPException as e:
             return self.create_error_response(
                 message=e.detail, err_type=str(e.status_code), status_code=e.status_code

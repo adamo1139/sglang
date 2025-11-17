@@ -1047,7 +1047,8 @@ class TokenizerManager(TokenizerCommunicatorMixin):
                 # Last token marker for streaming
                 if obj.stream and not getattr(state, "_qwendebug_last_marked", False):
                     rid8 = str(obj.rid)[:8] if getattr(obj, "rid", None) else "unknown"
-                    nvtx.annotate(f"qwendebug.decode.last_token rid={rid8}")
+                    with nvtx.annotate(f"qwendebug.decode.last_token rid={rid8}"):
+                        pass
                     state._qwendebug_last_marked = True
                 yield out
                 break
@@ -1062,7 +1063,8 @@ class TokenizerManager(TokenizerCommunicatorMixin):
                 # First token marker (once)
                 if not getattr(state, "_qwendebug_first_marked", False):
                     rid8 = str(obj.rid)[:8] if getattr(obj, "rid", None) else "unknown"
-                    nvtx.annotate(f"qwendebug.decode.first_token rid={rid8}")
+                    with nvtx.annotate(f"qwendebug.decode.first_token rid={rid8}"):
+                        pass
                     state._qwendebug_first_marked = True
                 yield out
             else:
