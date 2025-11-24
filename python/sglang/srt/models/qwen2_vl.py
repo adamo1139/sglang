@@ -497,7 +497,7 @@ class Qwen2VLForConditionalGeneration(nn.Module):
         image_grid_thw = torch.concat([item.image_grid_thw for item in items], dim=0)
         assert pixel_values.dim() == 2, pixel_values.dim()
         assert image_grid_thw.dim() == 2, image_grid_thw.dim()
-        with nvtx.annotate("qwendebug.gpu.vision.encode rid=[batch]"):
+        with nvtx.annotate("qwendebug.gpu.vision.encode"):
             image_embeds = self.visual(pixel_values, grid_thw=image_grid_thw)
         return image_embeds
 
@@ -509,7 +509,7 @@ class Qwen2VLForConditionalGeneration(nn.Module):
         video_grid_thw = torch.concat([item.video_grid_thw for item in items], dim=0)
         assert pixel_values.dim() == 2, pixel_values.dim()
         assert video_grid_thw.dim() == 2, video_grid_thw.dim()
-        with nvtx.annotate("qwendebug.gpu.vision.encode rid=[batch]"):
+        with nvtx.annotate("qwendebug.gpu.vision.encode"):
             video_embeds = self.visual(pixel_values, grid_thw=video_grid_thw)
         return video_embeds
 

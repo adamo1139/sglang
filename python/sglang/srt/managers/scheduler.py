@@ -1445,8 +1445,7 @@ class Scheduler(
             # Annotate enqueue only for multimodal requests
             try:
                 if req.multimodal_inputs is not None:
-                    rid8 = str(req.rid)[:8]
-                    with nvtx.annotate(f"qwendebug.queue.enqueue rid={rid8}"):
+                    with nvtx.annotate("qwendebug.queue.enqueue"):
                         pass
             except Exception:
                 pass
@@ -1880,7 +1879,7 @@ class Scheduler(
 
         # Mark selection size once per scheduling iteration
         try:
-            with nvtx.annotate(f"qwendebug.sched.select rid_count={len(can_run_list)}"):
+            with nvtx.annotate(f"qwendebug.sched.select req_count={len(can_run_list)}"):
                 pass
         except Exception:
             pass

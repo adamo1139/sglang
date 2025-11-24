@@ -21,7 +21,6 @@ if os.getenv("DISABLE_NVTX") == "1":
     def _noop_annotate(*args, **kwargs):
         yield
     nvtx.annotate = _noop_annotate
-import uuid
 from sglang.srt.managers.io_struct import GenerateReqInput
 from sglang.srt.server_args import ServerArgs
 
@@ -98,11 +97,8 @@ class OpenAIServingBase(ABC):
         """Handle the specific request type with common pattern
         If you want to override this method, you should be careful to record the validation time.
         """
-        # Derive a request-local rid for NVTX naming without mutating models
-        rid = getattr(request, "rid", None) or getattr(request, "request_id", None) or uuid.uuid4().hex
-        rid8 = str(rid)[:8]
         try:
-            with nvtx.annotate(f"qwendebug.openai.handle rid={rid8}"):
+            with nvtx.annotate("qwendebug.openai.handle"):
                 # Validate request
                 validation_start = time.perf_counter()
                 error_msg = self._validate_request(request)

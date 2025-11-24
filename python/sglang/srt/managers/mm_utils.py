@@ -690,7 +690,7 @@ def general_mm_embed_routine(
             for i, seq_len in enumerate(forward_batch.extend_seq_lens_cpu)
             if forward_batch.mm_inputs[i] is not None
         ]
-        with nvtx.annotate("qwendebug.gpu.mm.embed rid=[batch]"):
+        with nvtx.annotate("qwendebug.gpu.mm.embed"):
             inputs_embeds, other_info = embed_mm_inputs(
                 mm_inputs_list=mm_inputs_list,
                 extend_prefix_lens=extend_prefix_lens,
@@ -711,7 +711,7 @@ def general_mm_embed_routine(
     else:
         inputs_embeds = embed_tokens(input_ids)
 
-    with nvtx.annotate("qwendebug.gpu.text.forward rid=[batch]"):
+    with nvtx.annotate("qwendebug.gpu.text.forward"):
         hidden_states = language_model(
             input_ids=None,
             forward_batch=forward_batch,
